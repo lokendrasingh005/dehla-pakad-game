@@ -11,7 +11,7 @@ if ('serviceWorker' in navigator) {
 }
 </script>
   <script>
-const APP_VERSION = 6;
+const APP_VERSION = 7;
 fetch('version.json?t=' + Date.now())
   .then(r => r.json())
   .then(data => {
@@ -1055,7 +1055,38 @@ function SND(name){
 ══════════════════════════════════════ */
 let AD_PENDING_START = null;
 let AD_RESUMED = false;
+/* No ads for a player's first few hands on this device, so newcomers get
+   to play before they see one. triggerAdThenStart runs once per hand on
+   every device (solo, host and joined players), so it does the counting. */
+const AD_FREE_HANDS = 3;
+const AD_HANDS_KEY = 'dc_ad_hands';
+function isAdFreeHand() {
+    try {
+        const raw = localStorage.getItem(AD_HANDS_KEY);
+        // Existing players: start from the games they have already finished.
+        const n = raw === null ? (getStats().played || 0) : (parseInt(raw, 10) || 0);
+        if (n >= AD_FREE_HANDS) return false;
+        localStorage.setItem(AD_HANDS_KEY, String(n + 1));
+        return true;
+    } catch (e) { return false; }
+}
+/* Only the Android app can show ads. In a normal browser the dehlaads://
+   link goes nowhere and the player just waits, so skip it there. Checked
+   once at load, because in-game fullscreen changes the display mode, and
+   remembered for the session, because "Back to Menu" resets the referrer. */
+const IN_ANDROID_APP = (function () {
+    if (window.AndroidAds) return true;
+    if (!/Android/i.test(navigator.userAgent)) return false;
+    let app = document.referrer.indexOf('android-app://') === 0 ||
+        ['standalone', 'fullscreen', 'minimal-ui'].some(m => window.matchMedia('(display-mode: ' + m + ')').matches);
+    try {
+        if (app) sessionStorage.setItem('dc_in_app', '1');
+        else app = sessionStorage.getItem('dc_in_app') === '1';
+    } catch (e) {}
+    return app;
+})();
 function triggerAdThenStart(startFn) {
+    if (isAdFreeHand() || !IN_ANDROID_APP) { startFn(); return; }
     AD_PENDING_START = startFn;
     AD_RESUMED = false;
     const resumeGame = () => {
@@ -1538,7 +1569,7 @@ function deal8(){
   if(wk>=0){
     const cards=G.hands[wk].map(c=>c.r+c.s).join('  ');
     const title='\u267B\uFE0F Reshuffling \u2014 Weak Hand';
-    const body='<div style="font-size:13px;color:rgba(255,255,255,.75);line-height:1.7">'+PNAME[wk]+' has no Ace, King, Queen, Jack, or 10 in all 13 cards:</div><div style="margin-top:10px;font-size:15px;color:var(--gl);letter-spacing:1px">'+cards+'</div><div style="margin-top:12px;font-size:12px;color:rgba(255,255,255,.5)">Dealing a fresh hand...</div>';
+    const body='<div style="font-size:13px;color:rgba(255,255,255,.75);line-height:1.7">'+escapeHtml(PNAME[wk])+' has no Ace, King, Queen, Jack, or 10 in all 13 cards:</div><div style="margin-top:10px;font-size:15px;color:var(--gl);letter-spacing:1px">'+cards+'</div><div style="margin-top:12px;font-size:12px;color:rgba(255,255,255,.5)">Dealing a fresh hand...</div>';
     showModal(title,body,[],true);
     if(NET.mode==='host')NET.broadcast({type:'modal',title,body});
     setTimeout(newGame,3500);
@@ -1740,7 +1771,7 @@ function showHist(){
       const isTen=c.r==='10';
       return '<span style="display:inline-block;margin:1px 2px;padding:1px 3px;border-radius:3px;font-size:9px;font-family:Cinzel,serif;font-weight:700;color:'+(isR?'#e04040':'#eee')+(isTen?';border:1px solid var(--gold);background:rgba(201,149,42,.12)':';border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04)')+'">'+(c.r+c.s)+'</span>';
     }).join('');
-    row.innerHTML='<span style="font-family:Cinzel,serif;font-size:8px;color:rgba(255,255,255,.4);display:inline-block;width:40px">'+name+':</span>'+cardSpans;
+    row.innerHTML='<span style="font-family:Cinzel,serif;font-size:8px;color:rgba(255,255,255,.4);display:inline-block;width:40px">'+escapeHtml(name)+':</span>'+cardSpans;
     initDiv.appendChild(row);
   });
   content.appendChild(initDiv);
@@ -1748,7 +1779,7 @@ function showHist(){
   G.log.forEach(entry=>{
     const row=document.createElement('div');row.className='trick-row';
     const tenStr=entry.tens.length?' &#x1F4B0;&times;'+entry.tens.length:'';
-    row.innerHTML='<div class="tr-hdr"><span>Trick #'+entry.trickN+tenStr+'</span><span class="winner-tag">&#x2605; '+PNAME[entry.winner]+'</span></div>';
+    row.innerHTML='<div class="tr-hdr"><span>Trick #'+entry.trickN+tenStr+'</span><span class="winner-tag">&#x2605; '+escapeHtml(PNAME[entry.winner])+'</span></div>';
 
     // Cards played
     const cards=document.createElement('div');cards.className='trick-cards';
@@ -1764,7 +1795,7 @@ function showHist(){
           '<div class="suit-big">'+play.card.s+'</div>'+
           '<div style="transform:rotate(180deg)">'+play.card.r+'</div>'+
         '</div>'+
-        '<div class="tc-who">'+PNAME[play.p]+(isWinner?' ★':'')+'</div>';
+        '<div class="tc-who">'+escapeHtml(PNAME[play.p])+(isWinner?' ★':'')+'</div>';
       cards.appendChild(tc);
     });
     row.appendChild(cards);
@@ -1786,7 +1817,7 @@ function showHist(){
           const isTen=c.r==='10';
           return '<span style="display:inline-block;margin:1px;padding:0 2px;border-radius:2px;font-family:Cinzel,serif;font-size:7px;color:'+(isR?'#e04040':'#ccc')+(isPlayed?';background:rgba(201,149,42,.25);border:1px solid var(--gold)':isTen?';border:1px solid rgba(201,149,42,.3)':';opacity:.7')+'">'+(c.r+c.s)+'</span>';
         }).join('');
-        line.innerHTML='<span style="display:inline-block;width:36px;font-family:Cinzel,serif">'+PNAME[p2]+':</span>'+cardSpans;
+        line.innerHTML='<span style="display:inline-block;width:36px;font-family:Cinzel,serif">'+escapeHtml(PNAME[p2])+':</span>'+cardSpans;
         snapDiv.appendChild(line);
       });
       row.appendChild(snapDiv);
@@ -3450,7 +3481,7 @@ function loadSavedSession(){
 function clearSavedSession(){ try{ localStorage.removeItem(SESSION_KEY); }catch(e){} }
 function showWelcomeBackModal(saved){
   showModal('\uD83D\uDC4B Welcome Back',
-    '<div style="font-size:12px;color:rgba(255,255,255,.65);margin-bottom:4px;">You were in room <b style="color:var(--gl)">'+saved.roomCode+'</b> as <b>'+saved.name+'</b>. Rejoin that game?</div>',
+    '<div style="font-size:12px;color:rgba(255,255,255,.65);margin-bottom:4px;">You were in room <b style="color:var(--gl)">'+escapeHtml(saved.roomCode)+'</b> as <b>'+escapeHtml(saved.name)+'</b>. Rejoin that game?</div>',
     [
       {lbl:'Rejoin Game',fn:()=>{closeModal();rejoinSavedSession(saved);}},
       {lbl:'Start Fresh',fn:()=>{clearSavedSession();closeModal();showMainMenu();}},
@@ -3459,7 +3490,7 @@ function showWelcomeBackModal(saved){
 async function rejoinSavedSession(saved){
   if(typeof Peer==='undefined'){fmsg('Could not load networking library — check your connection');clearSavedSession();showMainMenu();return;}
   NET.mode='client';NET.roomCode=saved.roomCode;NET.mySeat=saved.seat;NET.myName=saved.name||'Player';
-  showModal('\uD83D\uDD0C Rejoining Room','<div style="font-size:12px;color:rgba(255,255,255,.6)">Reconnecting to '+saved.roomCode+'\u2026</div>',[]);
+  showModal('\uD83D\uDD0C Rejoining Room','<div style="font-size:12px;color:rgba(255,255,255,.6)">Reconnecting to '+escapeHtml(saved.roomCode)+'\u2026</div>',[]);
   const iceConfig=await getIceConfig();
   attemptSavedRejoin(saved,iceConfig,false);
 }
@@ -3861,7 +3892,43 @@ function sendLobbyUpdate(){
   updateRoombarPlayers(players);
   if(NET.inLobby) showRoomLobby();
 }
+/* ── Safety: never trust markup from another player's device ──
+   Names, cards and messages from other devices end up in innerHTML, so a
+   modified copy of the game could otherwise run code on this one. */
+function escapeHtml(v){
+  return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+// Strips the characters that can start markup from every string in a message.
+function cleanNetData(v){
+  if(typeof v==='string') return v.replace(/[<>"`]/g,'');
+  if(Array.isArray(v)) return v.map(cleanNetData);
+  if(v&&typeof v==='object'){
+    const out={};
+    for(const k of Object.keys(v)) if(k!=='__proto__') out[k]=cleanNetData(v[k]);
+    return out;
+  }
+  return v;
+}
+// The host sends the result and reshuffle pop-ups as HTML. Keep only the
+// plain layout tags they use; everything else is reduced to its text.
+function cleanNetHtml(html){
+  const doc=new DOMParser().parseFromString(String(html==null?'':html),'text/html');
+  const copy=(from,to)=>from.childNodes.forEach(n=>{
+    if(n.nodeType===3){ to.appendChild(document.createTextNode(n.nodeValue)); return; }
+    if(n.nodeType!==1||['SCRIPT','STYLE'].includes(n.tagName)) return;
+    if(!['DIV','SPAN','B','BR'].includes(n.tagName)){ copy(n,to); return; }
+    const el=document.createElement(n.tagName);
+    const cls=n.getAttribute('class'), st=n.getAttribute('style');
+    if(cls) el.setAttribute('class',cls);
+    if(st&&!/url|image|position|\\|\/\*/i.test(st)) el.setAttribute('style',st);
+    copy(n,el); to.appendChild(el);
+  });
+  const box=document.createElement('div');
+  copy(doc.body,box);
+  return box.innerHTML;
+}
 function handleHostMessage(conn,data){
+  data=cleanNetData(data);
   if(!data||!data.type) return;
   if(data.type==='pong'){ conn._lastPong=Date.now(); return; }
   if(data.type==='claim'){
@@ -3872,7 +3939,7 @@ function handleHostMessage(conn,data){
       return;
     }
     NET.conns[seat]=conn;conn._seat=seat;
-    NET.names[seat]=(data.name||'Player').slice(0,16);
+    NET.names[seat]=String(data.name||'Player').slice(0,16);
     NET.humanSeats.add(seat);
     NET.aiControlled.delete(seat); // a fresh human claim always starts back in human control
     conn.send({type:'welcome',seat:canonicalSeat});
@@ -3913,7 +3980,7 @@ function showRoomLobby(){
     const conn=NET.conns[s];
     const nm=s===0?(NET.names[0]+' (You)'):(conn?NET.names[s]:'— empty —');
     const tag=(s!==0&&!conn)?' <span class="bot">— plays as AI if you start now</span>':'';
-    rows+='<div><span class="seat-tag">'+SEATLBL[toCanonical(s)]+'</span> '+nm+tag+'</div>';
+    rows+='<div><span class="seat-tag">'+SEATLBL[toCanonical(s)]+'</span> '+escapeHtml(nm)+tag+'</div>';
   }
   const body=
     '<div class="mp-share"><span class="mp-share-label">Room Code</span><code style="font-size:18px;letter-spacing:3px;">'+NET.roomCode+'</code>'+
@@ -3987,6 +4054,11 @@ function attemptJoin(code,iceConfig,forceRelay){
 }
 function handleClientMessage(data){
   if(!data||!data.type) return;
+  if(data.type==='modal'){
+    showModal(cleanNetHtml(data.title),cleanNetHtml(data.body),[],true);
+    return;
+  }
+  data=cleanNetData(data);
   if(data.type==='seats'){
     if(NET.reconnecting||NET.rejoining) return; // reclaiming our known seat directly, no picker needed
     if(data.seats.every(s=>s.taken)){
@@ -4053,10 +4125,6 @@ function handleClientMessage(data){
   }
   if(data.type==='turnTimerClear'){ TURNCD=null; stopTurnCDTicker(); renderNames(); return; }
   if(data.type==='ping'){ NET.send({type:'pong'}); return; }
-  if(data.type==='modal'){
-    showModal(data.title,data.body,[],true);
-    return;
-  }
   if(data.type==='roomCoat'){ updateRoomCoatUI(data.counts); return; }
   if(data.type==='showAd'){ triggerAdThenStart(()=>{}); return; }
   if(data.type==='fmsg'){ fmsg(data.txt,data.top,true); return; }
@@ -4065,8 +4133,8 @@ const SEAT_ROLE=['Player A1','Player B1 (Left)','Player A2 — Host\'s Partner',
 function showSeatPicker(seats){
   const rows=seats.map(s=>{
     const disabled=s.taken?'disabled':'';
-    const status=s.taken?(' — taken by '+s.name):' — open';
-    return '<button class="btn" '+disabled+' style="width:100%;'+(s.taken?'opacity:.4;':'')+'" onclick="pickSeat('+s.seat+')">'+SEAT_ROLE[s.seat]+status+'</button>';
+    const status=s.taken?(' — taken by '+escapeHtml(s.name)):' — open';
+    return '<button class="btn" '+disabled+' style="width:100%;'+(s.taken?'opacity:.4;':'')+'" onclick="pickSeat('+Number(s.seat)+')">'+SEAT_ROLE[s.seat]+status+'</button>';
   }).join('<div style="height:6px"></div>');
   showModal('Choose Your Seat',
     '<div class="mp-label">Your name</div>'+
@@ -4085,7 +4153,7 @@ function pickSeat(seat){
 function renderClientLobbyWait(players){
   const rows=players.map(p=>{
     const nm=p.seat===NET.mySeat?(NET.myName+' (You)'):(p.connected?(p.name||'Player'):'— empty —');
-    return '<div><span class="seat-tag">'+SEATLBL[p.seat]+'</span> '+nm+'</div>';
+    return '<div><span class="seat-tag">'+SEATLBL[p.seat]+'</span> '+escapeHtml(nm)+'</div>';
   }).join('');
   showModal('⏳ Waiting Room','<div class="mp-players">'+rows+'</div><div style="font-size:11px;color:rgba(255,255,255,.5)">Waiting for the host to start the game…</div>',[{lbl:'Leave',fn:()=>location.href=location.pathname}]);
 }
@@ -4207,7 +4275,7 @@ function showStatsScreen(){
   const winRate=s.played?Math.round((s.wins/s.played)*100):0;
   const card=(num,lbl)=>'<div class="stat-card"><div class="sc-num">'+num+'</div><div class="sc-lbl">'+lbl+'</div></div>';
   const body=
-    '<div class="stats-head"><div class="sh-av">'+p.avatar+'</div><div class="sh-name">'+p.name+'</div></div>'+
+    '<div class="stats-head"><div class="sh-av">'+p.avatar+'</div><div class="sh-name">'+escapeHtml(p.name)+'</div></div>'+
     '<div class="stats-grid">'+
       card(s.played,'Games Played')+card(s.wins,'Wins')+
       card(s.losses,'Losses')+card(winRate+'%','Win Rate')+
@@ -4228,7 +4296,7 @@ function confirmResetStats(){
 function showMainMenu(){
   const p=getProfile();
   showModal('<img src="icon-512.png" style="width:28px;height:28px;vertical-align:-6px;border-radius:6px;margin-right:6px;"> Dehla Coat',
-    (p?('<div class="menu-profile-chip" onclick="showProfileSetup(showMainMenu)"><span class="mpc-av">'+p.avatar+'</span><span class="mpc-name">'+p.name+'</span><span class="mpc-edit">\u270E</span></div>'):'')+
+    (p?('<div class="menu-profile-chip" onclick="showProfileSetup(showMainMenu)"><span class="mpc-av">'+p.avatar+'</span><span class="mpc-name">'+escapeHtml(p.name)+'</span><span class="mpc-edit">\u270E</span></div>'):'')+
     '<div class="menu-desc">⚔️ Play solo against AI bots, or start a multiplayer room and share the room code with friends.</div>'+
     '<button class="menu-primary-btn" onclick="closeModal();showDifficultyModal(newGame);">Play vs AI</button>'+
     '<button class="menu-primary-btn" onclick="closeModal();showMultiplayerMenu();">Multiplayer</button>'+
